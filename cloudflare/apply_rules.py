@@ -57,6 +57,7 @@ DATACENTER_ASNS = [
     45102,             # Alibaba Cloud
     132203,            # Tencent Cloud
     31898,             # Oracle Cloud
+    150436, 396986,    # BytePlus / ByteDance (seen scraping with rotating IPs)
     9009,              # M247 (VPN / proxy)
     212238,            # Datacamp (proxy)
 ]
