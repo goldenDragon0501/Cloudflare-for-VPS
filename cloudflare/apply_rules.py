@@ -2,8 +2,9 @@
 """Anti-scraper WAF rules for a Cloudflare zone (works on the Free plan).
 
 Rules, in order:
-  1. Skip      - verified bots (Google, Bing...), the store API (/api/) and
-                 payment notifications (POST), so they never hit rules 2-4.
+  1. Skip      - verified bots (Google, Bing...), the store API (/api/),
+                 payment notifications (POST) and, with --hosts, every hostname
+                 that is not the store, so they never hit rules 2-4.
   2. Block     - GET/HEAD with an empty user agent or from common scraping tools.
   3. Challenge - GET/HEAD from cloud/datacenter networks. Real shoppers browse
                  from home or mobile networks; people still pass the challenge.
@@ -67,18 +68,22 @@ STATIC_PREFIXES = ["/images/", "/design/", "/js/", "/var/"]
 READ_ONLY = 'http.request.method in {"GET" "HEAD"}'
 
 
-def custom_rules():
+def custom_rules(hosts=None):
     tools = " or ".join(f'lower(http.user_agent) contains "{t}"' for t in SCRAPER_UA)
     asns = " ".join(str(a) for a in DATACENTER_ASNS)
+    skip = (
+        '(cf.client.bot)'
+        ' or (starts_with(http.request.uri.path, "/api/"))'
+        ' or (http.request.method eq "POST"'
+        ' and http.request.uri.query contains "dispatch=payment_notification")'
+    )
+    if hosts:
+        # Other hostnames in the zone (tag servers, chatbots...) are left alone.
+        skip += " or (not http.host in {%s})" % " ".join(f'"{h}"' for h in hosts)
     return [
         {
-            "description": f"{TAG} skip: verified bots, store API, payment notifications",
-            "expression": (
-                '(cf.client.bot)'
-                ' or (starts_with(http.request.uri.path, "/api/"))'
-                ' or (http.request.method eq "POST"'
-                ' and http.request.uri.query contains "dispatch=payment_notification")'
-            ),
+            "description": f"{TAG} skip: verified bots, store API, payment notifications, other hosts",
+            "expression": skip,
             "action": "skip",
             "action_parameters": {"ruleset": "current", "phases": [RATELIMIT_PHASE]},
             "logging": {"enabled": True},
@@ -168,6 +173,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--domain", help="look up the zone id by domain name")
+    ap.add_argument("--hosts", help="comma-separated store hostnames to protect, e.g. "
+                    "example.com,www.example.com; other hostnames in the zone are skipped "
+                    "(default: protect every hostname)")
     ap.add_argument("--rate", type=int, default=int(os.environ.get("RL_REQUESTS", 30)),
                     help="dynamic requests allowed per IP per 10 s (default 30)")
     ap.add_argument("--no-ratelimit", action="store_true", help="skip the rate limit rule")
@@ -176,7 +184,8 @@ def main():
     mode.add_argument("--remove", action="store_true", help="delete the rules this script created")
     args = ap.parse_args()
 
-    wanted = {CUSTOM_PHASE: custom_rules()}
+    hosts = [h.strip().lower() for h in (args.hosts or "").split(",") if h.strip()]
+    wanted = {CUSTOM_PHASE: custom_rules(hosts)}
     if not args.no_ratelimit:
         wanted[RATELIMIT_PHASE] = ratelimit_rules(args.rate)
 
